@@ -1,4 +1,5 @@
-Icons for the app's sections, `edit.svg` for changing pictures, `cart.svg` for
+Icons for the app's sections, `update.svg` for a new version of the app,
+`edit.svg` for changing pictures, `cart.svg` for
 buying cards, and those of public decks (`globe`, `lock`, `eye`, `heart`,
 `heart-fill` once it's liked, `comment`), of an open card (`mouse`,
 `book`) and of a card's legality in a format (`legal`, `not-legal`, `banned`,

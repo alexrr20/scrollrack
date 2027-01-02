@@ -109,7 +109,7 @@ before=$(cd "$out" && ls -- *-full.nupkg 2>/dev/null || true)
 
 "$vpk" pack --packId "$id" --packTitle "$title" --packAuthors "$title" \
     --packVersion "$version" --packDir "$app" --mainExe "$program" \
-    --channel "$channel" --outputDir "$out" "$@"
+    --channel "$channel" --outputDir "$out" --releaseNotes CHANGELOG.md "$@"
 
 # For tools from before Velopack, and for its own uploads.
 rm -f "$out"/RELEASES* "$out"/assets.*.json

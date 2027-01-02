@@ -161,8 +161,8 @@ Users can export what the server keeps (`scrollrack account export`, or **Export
 
 Installed apps look for a new version on the [releases page](https://github.com/alexrr20/scrollrack/releases) shortly after they start and then once a day. **Whoever can publish there runs code on the computer of everyone who has the app**, so everyone who can write to the repository needs two-factor sign-in. Only its admins can make or move `v*` tags (the ruleset "Release tags").
 
-1. Raise the version in `crates/desktop/Cargo.toml`, run `cargo update -p scrollrack-desktop` so that `Cargo.lock` has it too, and merge that.
-2. Tag it: `git tag v0.1.1 && git push origin v0.1.1`. The workflow (`.github/workflows/release.yml`) packages the app for the three systems, checks that each package starts, and puts them all in a draft release. If the tag doesn't match the version, it stops.
+1. Raise the version in `crates/desktop/Cargo.toml`, run `cargo update -p scrollrack-desktop` so that `Cargo.lock` has it too, write what's new in `CHANGELOG.md` under a heading that's only the version (`## 0.1.1`), and merge that. Apps get the changelog with the package and show what's new since their own version when someone points at the button for the update. It can't be changed afterwards.
+2. Tag it: `git tag v0.1.1 && git push origin v0.1.1`. The workflow (`.github/workflows/release.yml`) packages the app for the three systems, checks that each package starts, and puts them all in a draft release. If the tag doesn't match the version, or the changelog doesn't have it, it stops.
 3. Download the draft on one computer and install it over the previous version. Check that the app opens, with the decks still there.
 4. Publish the draft with **Set as the latest release**, not as a pre-release: apps only look at the latest one. They have the new version within a day.
 
