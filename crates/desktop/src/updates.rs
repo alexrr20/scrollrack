@@ -17,9 +17,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
+use gpui_kit::component::text::{TextView, TextViewStyle};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, TestSupportExt as _, Window, div, px, rems,
+};
 use scrollrack_core::dirs;
 use velopack::bundle::Manifest;
 use velopack::download::{download_url_as_string, download_url_to_file};
@@ -54,14 +60,23 @@ pub enum Stage {
     Downloading(u8),
 }
 
+/// A version that was downloaded and only has to be installed.
+#[derive(Debug, Clone)]
+pub struct Release {
+    pub version: SharedString,
+    /// What's new since the installed version, in Markdown. `None` if nobody
+    /// wrote it down.
+    pub changes: Option<SharedString>,
+}
+
 /// Finds updates and installs them. All of it blocks.
 pub trait Source: Send + Sync {
-    /// The version that was downloaded and only has to be installed.
-    fn waiting(&self) -> Option<String>;
+    /// What was downloaded and only has to be installed.
+    fn waiting(&self) -> Option<Release>;
 
     /// Look for a newer version, and download it if there is one. The version
     /// that's [`Self::waiting`] afterwards.
-    fn fetch(&self, stage: &mut dyn FnMut(Stage)) -> Result<Option<String>, String>;
+    fn fetch(&self, stage: &mut dyn FnMut(Stage)) -> Result<Option<Release>, String>;
 
     /// Have the waiting version installed once the app has quit, and opened.
     fn install(&self) -> Result<(), String>;
@@ -183,11 +198,11 @@ struct Velopack {
 }
 
 impl Source for Velopack {
-    fn waiting(&self) -> Option<String> {
-        Some(self.manager.get_update_pending_restart()?.Version)
+    fn waiting(&self) -> Option<Release> {
+        Some(release(self.manager.get_update_pending_restart()?))
     }
 
-    fn fetch(&self, stage: &mut dyn FnMut(Stage)) -> Result<Option<String>, String> {
+    fn fetch(&self, stage: &mut dyn FnMut(Stage)) -> Result<Option<Release>, String> {
         // macOS runs an app that was opened where it was downloaded to from a
         // copy that can't be changed.
         let exe = std::env::current_exe().unwrap_or_default();
@@ -218,7 +233,7 @@ impl Source for Velopack {
         })
         .map_err(|_| "it stopped unexpectedly".to_string())?
         .map_err(|e| e.to_string())?;
-        Ok(Some(update.TargetFullRelease.Version))
+        Ok(Some(release(update.TargetFullRelease)))
     }
 
     fn install(&self) -> Result<(), String> {
@@ -234,6 +249,31 @@ impl Source for Velopack {
             .wait_exit_then_apply_updates(update, false, true, &self.args)
             .map_err(|e| format!("Couldn't install the update: {e}"))
     }
+}
+
+/// Every package brings the whole changelog, see `tools/package.sh`.
+fn release(package: VelopackAsset) -> Release {
+    let (changelog, version) = (&package.NotesMarkdown, &package.Version);
+    Release {
+        changes: changes(changelog, version, env!("CARGO_PKG_VERSION")).map(Into::into),
+        version: package.Version.into(),
+    }
+}
+
+/// What `changelog` says about `version` and those before it, down to the
+/// `installed` one. Each has a heading with nothing but its number, and the
+/// newest comes first.
+fn changes(changelog: &str, version: &str, installed: &str) -> Option<String> {
+    let starts = |line: &str, version: &str| line.trim_end() == format!("## {version}");
+    let changes: Vec<String> = (changelog.lines())
+        .skip_while(|line| !starts(line, version))
+        .take_while(|line| !starts(line, installed))
+        .map(|line| match line.strip_prefix("## ") {
+            Some(version) => format!("## New in {version}"),
+            None => line.to_string(),
+        })
+        .collect();
+    (!changes.is_empty()).then(|| changes.join("\n").trim_end().to_string())
 }
 
 /// The releases on GitHub.
@@ -343,8 +383,8 @@ pub struct Updates {
     /// Whether the user wants this to happen on its own. `None` while that
     /// isn't known: it's in the user database.
     automatic: Option<bool>,
-    /// The version that waits to be installed.
-    ready: Option<SharedString>,
+    /// What waits to be installed.
+    ready: Option<Release>,
     /// While looking for an update.
     stage: Option<Stage>,
     /// How that went the last time.
@@ -375,8 +415,8 @@ pub fn init(source: Arc<dyn Source>, cx: &mut App) {
         run(
             cx,
             move || waiting.waiting(),
-            |this: &mut Updates, version, cx| {
-                this.ready = this.ready.take().or(version.map(Into::into));
+            |this: &mut Updates, waiting, cx| {
+                this.ready = this.ready.take().or(waiting);
                 cx.notify();
             },
         )
@@ -404,14 +444,14 @@ impl Updates {
     }
 
     /// The version that only takes a restart.
-    pub fn ready(&self) -> Option<&SharedString> {
+    pub fn ready(&self) -> Option<&Release> {
         self.ready.as_ref()
     }
 
     /// How it's going, if there's something to say.
     pub fn status(&self) -> Option<SharedString> {
         match &self.ready {
-            Some(version) => Some(
+            Some(Release { version, .. }) => Some(
                 format!(
                     "Version {version} is ready. It's installed when you restart or next open \
                      the app."
@@ -496,7 +536,7 @@ impl Updates {
                 this.work = None;
                 let stage = this.stage.take();
                 match result {
-                    Ok(Some(version)) => this.ready = Some(version.into()),
+                    Ok(Some(release)) => this.ready = Some(release),
                     Ok(None) => this.note = Some("You have the latest version.".into()),
                     Err(e) => {
                         let what = match stage {
@@ -534,7 +574,7 @@ impl Updates {
                 Ok(()) => cx.quit(),
                 Err(e) => {
                     this.installing = None;
-                    this.ready = waiting.map(Into::into);
+                    this.ready = waiting;
                     ui::notify_error(e, window, cx);
                     cx.notify();
                 }
@@ -608,6 +648,43 @@ pub fn button(id: &'static str, cx: &App) -> Option<Button> {
             .label(action.label())
             .disabled(now.installing.is_some())
             .on_click(move |_, window, cx| action.run(window, cx)),
+    )
+}
+
+/// What's new in the version that waits, for a popup.
+pub fn whats_new(window: &Window, cx: &App) -> Option<AnyElement> {
+    let updates = Updates::global(cx)?.read(cx);
+    let changes = updates.ready()?.changes.clone();
+    let status = updates.status().map(|status| ui::muted(status, cx));
+    let status = div()
+        // Where the changes end that there's no room for.
+        .when(changes.is_some(), |status| {
+            status.pt_2().border_t_1().border_color(cx.theme().border)
+        })
+        .children(status);
+    let changes = changes.map(|changes| {
+        let style = TextViewStyle::default()
+            .paragraph_gap(rems(0.5))
+            .heading_font_size(|_, size| size);
+        div()
+            .id("update-changes")
+            .max_h((window.viewport_size().height * 0.6).min(px(420.)))
+            .overflow_y_scroll()
+            .text_sm()
+            .child(
+                // It scrolls along, so that changes are only cut off at the line.
+                div()
+                    .pb_2()
+                    .child(TextView::markdown("update-changes-text", changes).style(style)),
+            )
+            .test_support()
+    });
+    Some(
+        v_flex()
+            .w(px(340.))
+            .children(changes)
+            .child(status)
+            .into_any_element(),
     )
 }
 
@@ -743,6 +820,20 @@ mod tests {
             read,
             ["latest/download", "download/v0.1.9", "download/v0.1.2"]
         );
+    }
+
+    #[test]
+    fn changes_are_those_since_the_installed_version() {
+        let changelog = "# Changelog\n\nAbout it.\n\n## Unreleased\n\n- D\n\n## 0.1.10\n\n- C\n\n\
+                         ### Decks\n\n- B\n\n## 0.1.9\r\n\n- A\n\n## 0.1.1\n\nThe first.\n";
+        let changes = |version, installed| changes(changelog, version, installed);
+        let latest = "## New in 0.1.10\n\n- C\n\n### Decks\n\n- B";
+        assert_eq!(changes("0.1.10", "0.1.9").unwrap(), latest);
+        let both = format!("{latest}\n\n## New in 0.1.9\n\n- A");
+        assert_eq!(changes("0.1.10", "0.1.1").unwrap(), both);
+        assert_eq!(changes("0.1.9", "0.1.1").unwrap(), "## New in 0.1.9\n\n- A");
+        assert_eq!(changes("0.2.0", "0.1.9"), None, "nothing about it");
+        assert_eq!(super::changes("", "0.2.0", "0.1.9"), None);
     }
 
     #[test]

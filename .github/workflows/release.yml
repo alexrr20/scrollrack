@@ -45,6 +45,13 @@ jobs:
         run: |
           test "$GITHUB_REF_NAME" = "v$VERSION" ||
             { echo "::error::tag $GITHUB_REF_NAME, but the app is $VERSION"; exit 1; }
+      # Apps show what it says about a version before they install it.
+      - name: Check that the changelog has the version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          grep -qxF "## $VERSION" CHANGELOG.md ||
+            { echo "::error::CHANGELOG.md has no heading for $VERSION"; exit 1; }
 
   windows:
     needs: version

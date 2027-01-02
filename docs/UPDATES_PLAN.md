@@ -33,7 +33,7 @@ Friends install Scroll Rack once on Windows, macOS or Linux. After that, new ver
 | macOS | One line in Terminal, or the zip | Nothing with the Terminal line. With the zip: move the app to Applications, open it, then System Settings, Privacy & Security, "Open Anyway" |
 | Linux | An AppImage, made executable | Nothing. Needs FUSE (`fusermount`) |
 
-After that: "Update ready · Restart" in the title bar. If it's ignored, the update installs at the next launch.
+After that: an "Update" button in the title bar, which restarts the app. If it's ignored, the update installs at the next launch.
 
 ## A. Protect the data first
 
@@ -53,7 +53,7 @@ Tests: an older database is copied and migrated; a failed copy leaves it untouch
 - [x] **Startup.** `VelopackApp::build().run()` is the first line of `main()`, before `Args::parse()`: the installer starts the app with arguments of its own, which clap would refuse.
 - [x] **`crates/desktop/src/updates.rs`**, built like `card_data.rs`: a global entity, blocking work in `background_spawn`, and a trait for the source so that tests use a fake one. States: not installed, idle, checking, downloading, ready, failed.
 - [x] **When.** Shortly after launch, then about once a day while open. Downloads happen quietly; failures only show in Settings. Builds that Velopack didn't install (`cargo run`, the dev loop) have no updater and contact nobody.
-- [x] **Title bar.** "Update ready · Restart", next to the settings and account buttons.
+- [x] **Title bar.** An "Update" button that restarts the app, next to the settings and account buttons. Pointing at it shows what's new since the installed version, from the `CHANGELOG.md` that comes in the package.
 - [x] **Restart.** Use `wait_exit_then_apply_updates` and then `cx.quit()`, not `apply_updates_and_restart`, which ends the process at once. Queued settings and an unsaved deck name must be written first. The updater waits up to 60 seconds.
 - [x] **Settings.** An "Updates" group: the version, "Check now", what happened last, and a switch "Update Scroll Rack automatically". The text says that GitHub is contacted. Off, only "Check now" does that.
 - [x] **"Too old to sync".** On `FailureKind::Outdated`, check right away if updates are automatic, and show the update button with the message. If there's nothing yet, say that the update is on its way.
@@ -93,11 +93,11 @@ First from a folder on this Mac (needs the .NET SDK for `vpk`), then with real G
 What the rehearsal on one Mac showed:
 
 - The first update downloads the whole app (40 MB), as the zip doesn't come with the package that small updates start from. The ones after it are about 5 MB.
-- The app opens again about a second after "Restart".
+- The app opens again about a second after pressing the button.
 - With a database that couldn't be opened, Home only left the decks out, as if there were none. It now says what's wrong, like the other tabs.
 - GitHub's API refused to list the releases: it answers 60 times an hour per address, and others behind the same VPN had used that up. The app now reads the lists out of the releases themselves, which doesn't take the API.
 
-- [ ] 0.1.0 to 0.1.1 on each system: with "Restart", and by ignoring it and opening the app again. *Mac: done.*
+- [ ] 0.1.0 to 0.1.1 on each system: with the button, and by ignoring it and opening the app again. *Mac: done.*
 - [ ] **On a second Mac:** install with the Terminal line and with the zip. Updating must bring no Gatekeeper warning, no keychain question, and no unexplained request to modify apps. This is the part that isn't proven yet.
 - [x] Decks, settings and the sign-in are still there afterwards. Repeat with a version that adds a migration, and restore its copy once.
 - [x] Pull the network during a download. Fill the disk before a migration.
@@ -137,7 +137,7 @@ That fits us. Of the six changes so far, five only added something (groups, bann
 
 ## Releasing a version
 
-1. Raise the version in `crates/desktop/Cargo.toml`.
+1. Raise the version in `crates/desktop/Cargo.toml`, and write what's new in `CHANGELOG.md`.
 2. Tag `v<version>`. CI builds a draft.
 3. Install the draft over the previous version on one computer.
 4. Publish. Apps find it within a day.

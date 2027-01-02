@@ -7971,7 +7971,9 @@ fn a_broken_catalog_is_left_alone(cx: &mut TestAppContext) {
 struct Releases {
     /// The latest version, if it's newer than this one.
     latest: Mutex<Option<&'static str>>,
-    waiting: Mutex<Option<String>>,
+    waiting: Mutex<Option<updates::Release>>,
+    /// What's new in those to come.
+    changes: Mutex<Option<String>>,
     offline: AtomicBool,
     /// Another copy of the app is open.
     open_twice: AtomicBool,
@@ -7984,6 +7986,13 @@ impl Releases {
         *self.latest.lock().unwrap() = Some(version);
     }
 
+    fn release(&self, version: &'static str) -> updates::Release {
+        updates::Release {
+            version: version.into(),
+            changes: self.changes.lock().unwrap().clone().map(Into::into),
+        }
+    }
+
     /// What was done since the last call.
     fn take(&self) -> Vec<&'static str> {
         std::mem::take(&mut self.log.lock().unwrap())
@@ -7991,17 +8000,20 @@ impl Releases {
 }
 
 impl updates::Source for Releases {
-    fn waiting(&self) -> Option<String> {
+    fn waiting(&self) -> Option<updates::Release> {
         self.waiting.lock().unwrap().clone()
     }
 
-    fn fetch(&self, stage: &mut dyn FnMut(updates::Stage)) -> Result<Option<String>, String> {
+    fn fetch(
+        &self,
+        stage: &mut dyn FnMut(updates::Stage),
+    ) -> Result<Option<updates::Release>, String> {
         self.log.lock().unwrap().push("fetch");
         let latest = *self.latest.lock().unwrap();
         if let Some(version) = latest {
             stage(updates::Stage::Downloading(50));
             if !self.offline.load(Ordering::SeqCst) {
-                *self.waiting.lock().unwrap() = Some(version.to_string());
+                *self.waiting.lock().unwrap() = Some(self.release(version));
             }
         }
         match self.offline.load(Ordering::SeqCst) {
@@ -8150,7 +8162,7 @@ fn a_build_that_isnt_installed_has_no_updates(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_update_from_before_can_still_be_installed(cx: &mut TestAppContext) {
     let releases = Arc::new(Releases::default());
-    *releases.waiting.lock().unwrap() = Some("0.2.0".into());
+    *releases.waiting.lock().unwrap() = Some(releases.release("0.2.0"));
     releases.open_twice.store(true, Ordering::SeqCst);
     let setup = Setup {
         updates: Some(releases.clone()),
@@ -8270,13 +8282,58 @@ fn settings_are_saved_on_the_way_out(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_update_button_tells_whats_new(cx: &mut TestAppContext) {
+    let (mut ui, releases) = with_releases(cx, Setup::default());
+    let items: String = (0..60).map(|n| format!("- Change {n}\n")).collect();
+    *releases.changes.lock().unwrap() = Some(format!("## New in 0.2.0\n\n{items}"));
+    releases.publish("0.2.0");
+    ui.wait(16.);
+    ui.sees_no("Change 0");
+    ui.hover("update-ready");
+    ui.wait(0.1);
+    ui.sees_no("Change 0");
+    ui.wait(0.2);
+    ui.sees("New in 0.2.0");
+    ui.sees("Change 0");
+    ui.sees("Version 0.2.0 is ready.");
+    for height in [480., 1400.] {
+        ui.resize(app::MIN_WINDOW_WIDTH, height);
+        ui.hover("update-ready");
+        ui.wait(1.);
+        let changes = ui.bounds(SharedString::from("update-changes"));
+        assert!(changes.bottom() < px(height), "{changes:?} in {height}");
+        assert!(changes.right() < px(app::MIN_WINDOW_WIDTH), "{changes:?}");
+    }
+
+    // The pointer can go there, to scroll.
+    ui.hover("update-changes");
+    ui.wait(2.);
+    ui.sees("Change 0");
+    ui.hover("settings-button");
+    ui.wait(1.);
+    ui.sees_no("Change 0");
+    assert_eq!(releases.take(), ["fetch"]);
+
+    // Nobody wrote anything about this one.
+    *releases.changes.lock().unwrap() = None;
+    releases.publish("0.3.0");
+    for _ in 0..24 {
+        ui.wait(HOUR);
+    }
+    ui.hover("update-ready");
+    ui.wait(1.);
+    ui.sees("Version 0.3.0 is ready.");
+    ui.sees_no("New in");
+}
+
+#[gpui_kit::test]
 fn the_update_button_fits(cx: &mut TestAppContext) {
     let (mut ui, releases) = with_releases(cx, Setup::default());
     releases.publish("0.2.0");
     ui.wait(16.);
     for tab in 0..6usize {
         ui.click_id(("tabs", tab));
-        for width in [app::MIN_WINDOW_WIDTH, 1299., 1300., 2000.] {
+        for width in [app::MIN_WINDOW_WIDTH, 1300., 2000.] {
             ui.resize(width, 700.);
             let button = ui.bounds(SharedString::from("update-ready"));
             let settings = ui.bounds(SharedString::from("settings-button"));

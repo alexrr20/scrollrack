@@ -5,10 +5,12 @@
 //! card covers both. Signing in replaces the whole window until dismissed.
 
 use std::path::Path;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::{ReducedMotion, Transition, transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{
@@ -16,9 +18,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Action, AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Styled as _,
-    Subscription, TitlebarOptions, WeakFocusHandle, Window, WindowOptions, div, point, px,
+    Action, Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render,
+    Styled as _, Subscription, TitlebarOptions, WeakFocusHandle, Window, WindowOptions, div, point,
+    px,
 };
 use scrollrack_core::model::Finish;
 use scrollrack_core::news::Feed;
@@ -68,9 +71,6 @@ const SEARCH_WIDTH: f32 = 480.;
 /// Width kept for the search summary, so the search box doesn't resize as the
 /// summary changes.
 const SUMMARY_WIDTH: f32 = 160.;
-/// On the Search tab of a window narrower than this, the update button is a
-/// short one: the search box needs the room.
-const WIDE_UPDATE_BUTTON: f32 = 1300.;
 /// Padding on either side of each tab in the switcher.
 const TAB_PADDING: f32 = 8.;
 /// macOS traffic light buttons are this tall; they're centered in the bar.
@@ -155,9 +155,9 @@ fn title_bar_control(control: AnyElement) -> Div {
 
 /// The button that restarts the app into the version that was downloaded, if
 /// there's one. Call it on every frame, so that it doesn't just pop up.
-fn update_button(short: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn update_button(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let updates = Updates::global(cx)?;
-    let version = updates.read(cx).ready().cloned();
+    let version = updates.read(cx).ready().map(|r| r.version.clone());
     let motion = cx.theme().motion_tokens().clone();
     let entrance = Transition::new(motion.duration_normal).easing(motion.easing_enter);
     let opacity = transition(
@@ -176,15 +176,20 @@ fn update_button(short: bool, window: &mut Window, cx: &mut App) -> Option<AnyEl
     );
     let version = version?;
     let button = ui::button("update-ready")
-        .outline()
-        // As high as the tabs.
+        .primary()
+        // As high as the tabs, and as bold as the selected one.
         .h(px(26.))
-        .label(match short {
-            true => "Update",
-            false => "Update ready · Restart",
-        })
-        .tooltip(format!("Restart Scroll Rack to install version {version}"))
+        .font_weight(FontWeight::SEMIBOLD)
+        .icon(Icon::default().data(include_bytes!("../assets/icons/update.svg")))
+        .label("Update")
+        .accessibility_label(format!("Restart Scroll Rack to install version {version}"))
         .on_click(|_, window, cx| updates::Action::Restart.run(window, cx));
+    // Unlike a tooltip, it stays while the pointer is on it, to scroll.
+    let button = HoverCard::new("update-changes-card")
+        .anchor(Anchor::TopRight)
+        .open_delay(Duration::from_millis(200))
+        .trigger(button)
+        .content(|_, window, cx| div().children(updates::whats_new(window, cx)));
     Some(
         div()
             .relative()
@@ -1408,8 +1413,7 @@ impl Render for ScrollRackApp {
                 )
                 .into_any_element()
         });
-        let short = tab == Tab::Search && width < px(WIDE_UPDATE_BUTTON);
-        let update = update_button(short, window, cx);
+        let update = update_button(window, cx);
         let buttons = (update.into_iter())
             .chain(settings)
             .chain(account)
